@@ -4,7 +4,7 @@
 |---|---|
 | **Nama Aplikasi** | dPrinter Mart |
 | **Kode Dokumen** | `DPM-DOC-03-DATA` |
-| **Versi Aplikasi** | 1.0.3 |
+| **Versi Aplikasi** | 1.0.4 (belum dirilis) |
 | **Acuan** | [02 TDD](02-TDD-Arsitektur-dan-Spesifikasi-Teknis.md) |
 | **Posisi Checklist** | Desain database dan kamus data (nomor checklist: To be confirmed) |
 | **Tanggal Pembaruan** | 22 Desember 2026 |
@@ -33,7 +33,7 @@ Odoo pos.config (1) ── konfigurasi Direct Print (URL, timeout)
 |---|---|---|---|
 | `printer_address`, `printer_name` | String | kosong | Printer terpilih |
 | `server_port` | int | 8080 | Port HTTP |
-| `auto_start` | bool | false | Nyalakan server saat aplikasi dibuka |
+| `auto_start` | bool | true | Nyalakan server saat aplikasi dibuka |
 | `paper_size` | String | `mm58` | `mm58`, `mm80`, `mm100` |
 | `chars_per_line` | int | 0 | 0 = ikut ukuran kertas |
 | `extra_feed` | int | 3 | Baris kosong di akhir |
@@ -41,8 +41,6 @@ Odoo pos.config (1) ── konfigurasi Direct Print (URL, timeout)
 | `cash_drawer_mode` | String | `off` | `off`, `before`, `after` |
 | `session_summary_cash_drawer` | bool | false | Laci pada session summary |
 | `print_qris` | bool | true | Izinkan cetak QRIS |
-| `direct_print_on` | bool | true | Langsung Cetak; disimpan tetapi tidak dibaca |
-| `android_print_service` | bool | false | Layanan cetak Android; disimpan tetapi tidak dibaca |
 | `print_count` | int | 0 | Penghitung cetak |
 | `language`, `language_code` | String | To be confirmed | Bahasa |
 

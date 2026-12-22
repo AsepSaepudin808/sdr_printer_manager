@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import '../providers/app_state_provider.dart';
+import '../providers/bluetooth_provider.dart';
 import '../providers/escpos_formatter_provider.dart';
+import '../services/bluetooth_service.dart';
 import '../utils/escpos/escpos_commands.dart';
 import '../utils/escpos/escpos_config.dart';
 import '../utils/escpos/escpos_receipts.dart';
@@ -53,23 +54,6 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   }
 
   Future<void> _testPrint(bool isFull) async {
-    final isConnected = await PrintBluetoothThermal.connectionStatus;
-    if (!isConnected) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Row(children: [
-          const Icon(Icons.error_outline_rounded, color: Colors.white),
-          const SizedBox(width: 10),
-          Text(S.printerNotConnectedMsg),
-        ]),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-      ));
-      return;
-    }
-
     final paperSize = ref.read(printerConfigProvider).paperSize;
     final baseFormatter = ref.read(escposFormatterProvider);
     final cashDrawerMode = ref.read(printerConfigProvider).cashDrawerMode;
@@ -92,18 +76,18 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
           ? TestPrintTemplate.buildTestLong(paperSize, testFormatter)
           : TestPrintTemplate.buildTestShort(paperSize, testFormatter);
 
-      if (cashDrawerMode == CashDrawerMode.openBeforePrint) {
-        await PrintBluetoothThermal.writeBytes(
-            EscPosCommands.openCashDrawer());
-        await Future.delayed(const Duration(milliseconds: 1500));
-      }
-
-      await PrintBluetoothThermal.writeBytes(bytes);
-
-      if (cashDrawerMode == CashDrawerMode.openAfterPrint) {
-        await Future.delayed(const Duration(milliseconds: 1000));
-        await PrintBluetoothThermal.writeBytes(
-            EscPosCommands.openCashDrawer());
+      final drawer = EscPosCommands.openCashDrawer();
+      final bt = ref.read(bluetoothServiceProvider);
+      final address = ref.read(printerConfigProvider).printer?.address;
+      if (address != null) await bt.setPrinter(address);
+      final outcome = await bt.send(PrintJob(
+        bytes,
+        before:
+            cashDrawerMode == CashDrawerMode.openBeforePrint ? drawer : null,
+        after: cashDrawerMode == CashDrawerMode.openAfterPrint ? drawer : null,
+      ));
+      if (outcome != PrintOutcome.sent) {
+        throw StateError(S.printerNotConnectedMsg);
       }
 
       if (!mounted) return;
@@ -124,7 +108,9 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
         content: Row(children: [
           const Icon(Icons.error_outline_rounded, color: Colors.white),
           const SizedBox(width: 10),
-          Text('Error: $e'),
+          Expanded(
+              child: Text(
+                  e is StateError ? e.message : S.printerNotConnectedMsg)),
         ]),
         backgroundColor: Colors.red,
         behavior: SnackBarBehavior.floating,

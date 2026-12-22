@@ -4,7 +4,7 @@
 |---|---|
 | **Nama Aplikasi** | dPrinter Mart (`sdr_printer_manager`) |
 | **Kode Dokumen** | `DPM-DOC-07-CHECKLIST` |
-| **Versi Aplikasi** | 1.0.3 (commit `2e355cc`) |
+| **Versi Aplikasi** | 1.0.4 (belum dirilis); temuan di bagian 1 mengacu pada 1.0.3, commit `2e355cc` |
 | **Cakupan** | App Flutter, modul `sdr_print_direct_pos` 18.0.1.2.0, `sdr_pos_pac_payment` (QRIS) |
 | **Acuan** | [01 BRD/FSD](01-BRD-dan-FSD-Spesifikasi-Fungsional.md), [02 TDD](02-TDD-Arsitektur-dan-Spesifikasi-Teknis.md), [04 API](04-Spesifikasi-API-dan-Titik-Ekstensi.md), [06 Operasional dan QA](06-Panduan-Operasional-dan-QA.md), pedoman Flutter Android dRetail |
 | **Posisi Checklist** | No. 28 (DoD), 31 (change log), 42 (release notes), 46 (known issues), 47 (completion report); digabung dalam satu file |
@@ -21,12 +21,12 @@ Lambang status: ✔ selesai dengan bukti, ◐ sebagian atau belum dikonfirmasi, 
 | Tahap | Status | Catatan |
 |---|---|---|
 | 0 Pastikan di tablet | ◐ | Video dan git sudah dianalisis; tablet belum dicek |
-| 1a Rilis 1.0.4 | ✖ | Perbaikan berisiko rendah |
+| 1a Rilis 1.0.4 | ◐ | Kode dan test selesai; uji perangkat nyata, kunci rilis, dan pilot belum |
 | 1b Rilis 1.1.0 | ✖ | Cetak tanpa UI |
 | 2 Keandalan cetak | ✖ | |
 | 3 Keamanan | ✖ | 6 poin fail di dokumen 06 |
 | 4 Kualitas kode | ✖ | |
-| 5 Pengujian | ◐ | 47 lulus, 1 gagal |
+| 5 Pengujian | ◐ | 68 test lulus; uji perangkat belum |
 | 5b Modul Odoo | ✖ | |
 | 6 Dokumentasi | ◐ | Draf 01 sampai 07 dibuat; README, CHANGELOG, ADR belum |
 | 7 Rilis | ✖ | |
@@ -162,27 +162,31 @@ Sebelum memasang 1.0.3, catat pengaturan printer. Pemasangan bisa menuntut unins
 
 ### Tahap 1a — Rilis 1.0.4: perbaikan berisiko rendah (P0)
 
-- [ ] `version: 1.0.4+14` (atau lebih tinggi dari yang terpasang); satu sumber versi.
-- [ ] Keystore rilis. Putuskan sekarang: mengganti kunci menuntut satu kali uninstall di setiap toko.
-- [ ] Server menyala tanpa menunggu Bluetooth; Bluetooth disambungkan di belakang (E).
-- [ ] Notifikasi jujur: service berhenti bila server gagal; tombol Stop menghentikan server; layanan tanpa server tidak menampilkan "siap" (D).
-- [ ] Plugin: perbaiki `connect`, pindahkan tulis ke thread IO, selalu jawab `result`, tutup socket (G, H, I2, K2).
-- [ ] Serialkan semua job lewat satu jalur kirim (M2).
-- [ ] Batas waktu total di app lebih pendek dari timeout POS, tanpa kirim ulang bila status kirim tidak pasti (L2).
-- [ ] Formatter mengikuti pengaturan terbaru (N2).
-- [ ] Auto-start aktif bila printer sudah dipilih (F, sebagian).
-- [ ] Hapus atau fungsikan dua sakelar tak berpengaruh (O2b).
-- [ ] Test untuk server dan layanan Bluetooth palsu; perbaiki test splash.
-- [ ] Catat merek, model, versi Android, dan versi aplikasi di log diagnosis dan `/status`.
-- [ ] Uji Kesiapan: periksa izin, server, printer, dan cetak dari latar belakang; status siap mengikuti hasilnya.
-- [ ] Panduan auto-start untuk merek yang belum tercakup.
+- [x] `version: 1.0.4+14`; versi di kode satu sumber dan dijaga test.
+- [x] Server menyala tanpa menunggu Bluetooth (E).
+- [x] Notifikasi jujur, Stop menghentikan server, peringatan bila layanan terhenti (D).
+- [x] Plugin: sambung ulang, thread latar, selalu menjawab, socket ditutup (G, H, I2, K2).
+- [x] Job diserialkan (M2).
+- [x] Batas waktu 4 detik, tanpa kirim ulang bila status tidak pasti (L2).
+- [x] Formatter mengikuti pengaturan terbaru (N2).
+- [x] Auto-start aktif secara bawaan. Perangkat yang pernah mematikannya tetap mati.
+- [x] Dua sakelar tak berpengaruh dihapus (O2b).
+- [x] Server tetap hidup saat aplikasi di-swipe dari recents (C); diajukan dari 1.1.0.
+- [x] Troubleshoot: hasil pemeriksaan kini tampil (sebelumnya selalu kembali ke "belum dicek"), ditambah server, baterai, dan latar belakang.
+- [x] Merek, model, dan versi Android di log diagnosis. Tidak ditampilkan di `/status` karena dapat dibaca halaman web mana pun.
+- [x] Pintasan auto-start Infinix, Tecno, itel (belum diuji di perangkatnya).
+- [x] Test server, layanan Bluetooth, dan monitor; test splash diperbaiki.
+- [ ] Buat keystore rilis dan putuskan jadwal uninstall sekali di tiap outlet.
+- [ ] Uji dengan printer nyata: M01 sampai M07.
+- [ ] Panduan auto-start untuk merek lain dari data outlet.
+- [ ] Pilot di beberapa outlet.
 
 **Kriteria selesai:** skenario di video lulus 10/10 dengan aplikasi di latar 30 menit, pada minimal satu HP dan satu tablet dari merek berbeda.
 
 ### Tahap 1b — Rilis 1.1.0: cetak tanpa UI (P0)
 
 - [ ] Prototipe: engine Flutter headless di foreground service (ADR-03), diuji di perangkat dari minimal tiga merek, termasuk RAM kecil.
-- [ ] Pindahkan server dan Bluetooth ke service; UI hanya membaca status (C).
+- [ ] Jalankan engine dari service, bukan dari Activity, agar hidup setelah boot.
 - [ ] Penerima boot dan pembaruan aplikasi (F).
 - [ ] `SdrPrintService`: jangan tandai selesai sebelum tercetak (U).
 - [ ] Indikator kesiapan dan izin di beranda.

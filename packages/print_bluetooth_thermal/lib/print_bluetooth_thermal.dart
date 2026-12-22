@@ -166,6 +166,26 @@ class PrintBluetoothThermal {
     return result;
   }
 
+  /// Passive connection check: unlike [connectionStatus] it sends nothing to the printer.
+  static Future<bool> get isConnected async {
+    if (Platform.isWindows) return PrintBluetoothThermalWindows.connectionStatus;
+    try {
+      return await _channel.invokeMethod<bool>('isconnected') ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Closes the socket immediately, releasing a connect or write that is stuck.
+  static Future<void> abort() async {
+    if (Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod('abort');
+    } on PlatformException catch (e) {
+      if (kDebugMode) print("Failed to abort: '${e.message}'.");
+    }
+  }
+
   ///disconnect if(kDebugMode) print
   static Future<bool> get disconnect async {
     if (Platform.isWindows) {

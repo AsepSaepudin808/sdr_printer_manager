@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/crash_log_service.dart';
+import '../utils/constants.dart';
 import '../utils/strings.dart';
 import '../providers/history_provider.dart';
 import '../providers/app_state_provider.dart';
@@ -20,8 +21,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       MethodChannel('id.dretail.sdr_printer_manager/settings');
 
   late String _languageCode;
-  late bool _directPrint;
-  late bool _androidPrintService;
   bool _loaded = false;
 
   @override
@@ -34,8 +33,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final p = await SharedPreferences.getInstance();
     setState(() {
       _languageCode = p.getString('language_code') ?? 'en';
-      _directPrint = p.getBool('direct_print_on') ?? true;
-      _androidPrintService = p.getBool('android_print_service') ?? false;
       _loaded = true;
     });
   }
@@ -54,10 +51,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _save() async {
-    final p = await SharedPreferences.getInstance();
     await S.setLang(_languageCode);
-    await p.setBool('direct_print_on', _directPrint);
-    await p.setBool('android_print_service', _androidPrintService);
     if (mounted) {
       ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -372,20 +366,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           _buildSection(
-            S.directPrint,
-            icon: Icons.flash_on_rounded,
-            iconColor: Colors.amber.shade700,
-            child: Row(children: [
-              Expanded(
-                  child: Text(S.directPrintDesc,
-                      style: const TextStyle(fontSize: 13))),
-              Switch.adaptive(
-                  value: _directPrint,
-                  activeTrackColor: themeColor,
-                  onChanged: (v) => setState(() => _directPrint = v)),
-            ]),
-          ),
-          _buildSection(
             S.withLang(
                 id: 'Layanan Cetak Android',
                 en: 'Android Print Service',
@@ -407,36 +387,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ar: 'فعّل هذا الخيار ليظهر كخيار طابعة في نافذة طباعة أندرويد'),
                   style: const TextStyle(fontSize: 13)),
               const SizedBox(height: 8),
-              Row(children: [
-                Switch.adaptive(
-                  value: _androidPrintService,
-                  activeTrackColor: themeColor,
-                  onChanged: (v) async {
-                    setState(() => _androidPrintService = v);
-                    if (v) {
-                      await _openPrintSettings();
-                    }
-                  },
-                ),
-                if (_androidPrintService)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                        color: Colors.green.shade50,
-                        borderRadius: BorderRadius.circular(8)),
-                    child: Row(children: [
-                      Icon(Icons.check_circle_rounded,
-                          size: 14, color: Colors.green.shade600),
-                      const SizedBox(width: 4),
-                      Text('Aktif',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.green.shade600,
-                              fontWeight: FontWeight.w600)),
-                    ]),
-                  ),
-              ]),
+              OutlinedButton.icon(
+                onPressed: _openPrintSettings,
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: Text(S.openAndroidPrintSettings),
+              ),
             ]),
           ),
           _buildSection(
@@ -535,7 +490,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 decoration: BoxDecoration(
                     color: themeColor.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(20)),
-                child: const Text('V1.0.3',
+                child: const Text('V${AppConstants.appVersion}',
                     style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,

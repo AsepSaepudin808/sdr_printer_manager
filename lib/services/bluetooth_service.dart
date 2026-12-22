@@ -1,215 +1,251 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
-import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
-import '../utils/constants.dart';
 
-/// Bluetooth connection state
-enum BluetoothConnectionState {
-  disconnected,
-  connecting,
-  connected,
-  error,
+import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
+
+import 'printer_transport.dart';
+
+enum BluetoothConnectionState { disconnected, connecting, connected }
+
+enum PrintOutcome {
+  sent,
+
+  /// Printer tidak tersambung; tidak ada data yang dikirim.
+  notConnected,
+
+  /// Job lain masih berjalan sampai batas waktu habis; tidak ada data dikirim.
+  busy,
+
+  /// Pengiriman terputus di tengah; sebagian data mungkin sudah tercetak,
+  /// sehingga job tidak dikirim ulang otomatis.
+  interrupted,
 }
 
+/// Data yang dikirim sebagai satu kesatuan tanpa disela job lain.
+class PrintJob {
+  final Uint8List data;
+  final Uint8List? before;
+  final Duration beforeDelay;
+  final Uint8List? after;
+  final Duration afterDelay;
+
+  const PrintJob(
+    this.data, {
+    this.before,
+    this.beforeDelay = const Duration(milliseconds: 1500),
+    this.after,
+    this.afterDelay = const Duration(milliseconds: 1000),
+  });
+}
+
+/// Pemilik tunggal koneksi printer. Semua operasi berjalan berurutan.
 class SdrBluetoothService {
-  BluetoothConnectionState _state = BluetoothConnectionState.disconnected;
-  String? _lastAddress;
-  String? _lastError;
-  DateTime? _lastConnectedAt;
+  SdrBluetoothService({
+    PrinterTransport transport = const BluetoothPrinterTransport(),
+    this.connectTimeout = const Duration(seconds: 12),
+    this.probeTimeout = const Duration(seconds: 3),
+    this.retryDelay = const Duration(milliseconds: 500),
+    this.monitorInterval = const Duration(seconds: 15),
+    this.maxMonitorInterval = const Duration(seconds: 60),
+  }) : _transport = transport;
 
-  static const int _maxRetryAttempts = 5;
-  static const Duration _baseRetryDelay = Duration(milliseconds: 800);
-  static const Duration _connectionTimeout = Duration(seconds: 15);
-  static const Duration _writeTimeout = Duration(seconds: 30);
+  final PrinterTransport _transport;
+  final Duration connectTimeout;
+  final Duration probeTimeout;
+  final Duration retryDelay;
+  final Duration monitorInterval;
+  final Duration maxMonitorInterval;
 
-  BluetoothConnectionState get state => _state;
-  bool get isConnected => _state == BluetoothConnectionState.connected;
-  String? get lastAddress => _lastAddress;
-  String? get lastError => _lastError;
-  DateTime? get lastConnectedAt => _lastConnectedAt;
+  static const Duration _defaultBudget = Duration(seconds: 20);
 
-  Future<bool> isBluetoothEnabled() async {
-    try {
-      return await PrintBluetoothThermal.bluetoothEnabled;
-    } catch (e) {
-      debugPrint('[SDR-BT] isBluetoothEnabled error: $e');
-      return false;
-    }
+  final ValueNotifier<BluetoothConnectionState> stateNotifier =
+      ValueNotifier(BluetoothConnectionState.disconnected);
+
+  String? _address;
+  Future<void> _tail = Future.value();
+  int _pending = 0;
+
+  /// Bertambah setiap disconnect agar percobaan sambung lama berhenti.
+  int _epoch = 0;
+  Timer? _monitor;
+  bool _monitoring = false;
+
+  BluetoothConnectionState get state => stateNotifier.value;
+  bool get isConnected => state == BluetoothConnectionState.connected;
+  String? get lastAddress => _address;
+
+  /// Menetapkan printer tujuan tanpa menunggu tersambung.
+  Future<void> setPrinter(String address) async {
+    if (_address == address) return;
+    _address = address;
+    await disconnect();
   }
 
-  Future<List<BluetoothInfo>> getPairedDevices() async {
-    try {
-      final bool enabled = await PrintBluetoothThermal.bluetoothEnabled;
-      if (!enabled) return [];
-      return await PrintBluetoothThermal.pairedBluetooths;
-    } catch (e) {
-      debugPrint('[SDR-BT] getPairedDevices error: $e');
-      return [];
-    }
+  Future<bool> connect(String address,
+      {Duration budget = _defaultBudget}) async {
+    await setPrinter(address);
+    return _exclusive(() => _ensureConnected(budget));
   }
 
-  /// Connect to printer with robust retry mechanism
-  Future<bool> connect(String address) async {
-    _state = BluetoothConnectionState.connecting;
-    _lastError = null;
+  Future<void> disconnect() async {
+    _epoch++;
+    await _transport.abort();
+    stateNotifier.value = BluetoothConnectionState.disconnected;
+  }
 
-    for (int attempt = 1; attempt <= _maxRetryAttempts; attempt++) {
+  Future<bool> checkConnection() => _exclusive(_probe);
+
+  Future<bool> sendRaw(Uint8List data) async =>
+      await send(PrintJob(data)) == PrintOutcome.sent;
+
+  /// Mengirim [job]. Bila [budget] habis sebelum pengiriman dimulai, job
+  /// dibatalkan dan dijamin tidak tercetak belakangan.
+  Future<PrintOutcome> send(PrintJob job, {Duration budget = _defaultBudget}) {
+    final result = Completer<PrintOutcome>();
+    final elapsed = clock.stopwatch()..start();
+    var started = false;
+    var cancelled = false;
+
+    final waitLimit = Timer(budget, () {
+      if (started) return;
+      cancelled = true;
+      result.complete(
+          isConnected ? PrintOutcome.busy : PrintOutcome.notConnected);
+    });
+
+    unawaited(_exclusive(() async {
+      if (cancelled) return;
+      started = true;
+      waitLimit.cancel();
       try {
-        debugPrint(
-            '[SDR-BT] Connect attempt $attempt/$_maxRetryAttempts to $address');
-
-        // Disconnect first if already connected
-        if (_state == BluetoothConnectionState.connected) {
-          await disconnect();
-          await Future.delayed(const Duration(milliseconds: 300));
+        final reserved = job.before == null ? Duration.zero : job.beforeDelay;
+        if (!await _ensureConnected(budget - elapsed.elapsed - reserved)) {
+          result.complete(PrintOutcome.notConnected);
+          return;
         }
-
-        // Try to connect with timeout
-        final result = await PrintBluetoothThermal.connect(
-          macPrinterAddress: address,
-        ).timeout(
-          _connectionTimeout,
-          onTimeout: () {
-            debugPrint('[SDR-BT] Connect attempt $attempt timeout');
-            return false;
-          },
-        );
-
-        if (result) {
-          _state = BluetoothConnectionState.connected;
-          _lastAddress = address;
-          _lastConnectedAt = DateTime.now();
-          debugPrint(
-              '[SDR-BT] Connected successfully to $address on attempt $attempt');
-          return true;
+        if (job.before != null) {
+          if (!await _write(job.before!)) {
+            result.complete(PrintOutcome.interrupted);
+            return;
+          }
+          await Future<void>.delayed(job.beforeDelay);
         }
-
-        // Calculate delay with exponential backoff
-        if (attempt < _maxRetryAttempts) {
-          final delay = _baseRetryDelay * attempt;
-          debugPrint(
-              '[SDR-BT] Attempt $attempt failed, retrying in ${delay.inMilliseconds}ms...');
-          await Future.delayed(delay);
+        final ok = await _write(job.data);
+        result.complete(ok ? PrintOutcome.sent : PrintOutcome.interrupted);
+        if (ok && job.after != null) {
+          await Future<void>.delayed(job.afterDelay);
+          await _write(job.after!);
         }
       } catch (e) {
-        _lastError = e.toString();
-        debugPrint('[SDR-BT] Connect attempt $attempt exception: $e');
-        if (attempt < _maxRetryAttempts) {
-          final delay = _baseRetryDelay * attempt;
-          await Future.delayed(delay);
-        }
+        debugPrint('[SDR-BT] send error: $e');
+        if (!result.isCompleted) result.complete(PrintOutcome.interrupted);
       }
-    }
-
-    _state = BluetoothConnectionState.error;
-    debugPrint('[SDR-BT] Failed to connect after $_maxRetryAttempts attempts');
-    return false;
+    }));
+    return result.future;
   }
 
-  /// Disconnect from printer
-  Future<void> disconnect() async {
-    try {
-      await PrintBluetoothThermal.disconnect;
-      debugPrint('[SDR-BT] Disconnected');
-    } catch (e) {
-      debugPrint('[SDR-BT] Disconnect error: $e');
-    }
-    _state = BluetoothConnectionState.disconnected;
+  /// Menjaga printer tetap tersambung selama server aktif.
+  void startMonitor() {
+    _monitoring = true;
+    _scheduleMonitor(monitorInterval);
   }
 
-  /// Check current connection status
-  Future<bool> checkConnection() async {
-    try {
-      final status = await PrintBluetoothThermal.connectionStatus;
-      _state = status
-          ? BluetoothConnectionState.connected
-          : BluetoothConnectionState.disconnected;
-      return status;
-    } catch (e) {
-      debugPrint('[SDR-BT] checkConnection error: $e');
-      _state = BluetoothConnectionState.error;
-      return false;
-    }
+  void stopMonitor() {
+    _monitoring = false;
+    _monitor?.cancel();
   }
 
-  /// Send raw bytes to printer with auto-reconnect and retry
-  Future<bool> sendRaw(Uint8List data) async {
-    await checkConnection();
+  void _scheduleMonitor(Duration interval) {
+    _monitor?.cancel();
+    _monitor = Timer(interval, () async {
+      final ok = _pending > 0 || await _exclusive(_monitorTick);
+      if (!_monitoring) return;
+      final next = ok ? monitorInterval : interval * 2;
+      _scheduleMonitor(next > maxMonitorInterval ? maxMonitorInterval : next);
+    });
+  }
 
-    // Auto-reconnect if disconnected but we have a last address
-    if (_state != BluetoothConnectionState.connected && _lastAddress != null) {
-      debugPrint('[SDR-BT] Auto-reconnecting to $_lastAddress...');
-      final reconnectOk = await connect(_lastAddress!);
-      if (!reconnectOk) {
-        debugPrint('[SDR-BT] Auto-reconnect failed');
+  Future<bool> _monitorTick() async {
+    if (_address == null) return true;
+    if (await _transport.isConnected()) {
+      stateNotifier.value = BluetoothConnectionState.connected;
+      return true;
+    }
+    stateNotifier.value = BluetoothConnectionState.disconnected;
+    if (!await _transport.isEnabled()) return false;
+    return _connectOnce(connectTimeout);
+  }
+
+  Future<bool> _ensureConnected(Duration budget) async {
+    if (_address == null) return false;
+    if (await _transport.isConnected() && await _probe()) return true;
+
+    final elapsed = clock.stopwatch()..start();
+    final epoch = _epoch;
+    while (epoch == _epoch) {
+      final remaining = budget - elapsed.elapsed;
+      if (remaining <= Duration.zero) return false;
+      if (!await _transport.isEnabled()) {
+        stateNotifier.value = BluetoothConnectionState.disconnected;
         return false;
       }
-    }
-
-    if (_state != BluetoothConnectionState.connected) {
-      debugPrint('[SDR-BT] NOT connected, aborting send');
-      return false;
-    }
-
-    // Retry sending data if it fails
-    for (int attempt = 1; attempt <= 3; attempt++) {
-      try {
-        debugPrint(
-            '[SDR-BT] Sending ${data.length} bytes (attempt $attempt/3)...');
-
-        // Small delay before sending
-        await Future.delayed(
-            const Duration(milliseconds: AppConstants.reconnectDelayMs));
-
-        bool ok = await PrintBluetoothThermal.writeBytes(data).timeout(
-          _writeTimeout,
-          onTimeout: () {
-            debugPrint('[SDR-BT] writeBytes timeout on attempt $attempt');
-            return false;
-          },
-        );
-
-        if (ok) {
-          debugPrint('[SDR-BT] All ${data.length} bytes sent successfully');
-          return true;
-        }
-
-        debugPrint('[SDR-BT] FAILED to send data on attempt $attempt');
-        if (attempt < 3) {
-          await Future.delayed(Duration(milliseconds: 200 * attempt));
-        }
-      } catch (e) {
-        debugPrint('[SDR-BT] sendRaw exception on attempt $attempt: $e');
-        if (attempt < 3) {
-          await Future.delayed(Duration(milliseconds: 200 * attempt));
-        }
+      if (await _connectOnce(
+          remaining < connectTimeout ? remaining : connectTimeout)) {
+        return true;
       }
+      if (budget - elapsed.elapsed <= retryDelay) return false;
+      await Future<void>.delayed(retryDelay);
     }
-
-    _state = BluetoothConnectionState.error;
-    debugPrint('[SDR-BT] Failed to send data after 3 attempts');
     return false;
   }
 
-  /// Send text to printer
-  Future<bool> sendText(String text) async {
-    if (!isConnected) return false;
+  Future<bool> _connectOnce(Duration timeout) async {
+    final address = _address;
+    if (address == null) return false;
+    stateNotifier.value = BluetoothConnectionState.connecting;
+    final ok = await _guard(() => _transport.connect(address), timeout);
+    // Printer bisa diganti selagi connect berjalan.
+    final valid = ok && address == _address;
+    if (ok && !valid) await _transport.abort();
+    stateNotifier.value = valid
+        ? BluetoothConnectionState.connected
+        : BluetoothConnectionState.disconnected;
+    return valid;
+  }
+
+  Future<bool> _probe() async {
+    final ok = await _guard(_transport.probe, probeTimeout);
+    stateNotifier.value = ok
+        ? BluetoothConnectionState.connected
+        : BluetoothConnectionState.disconnected;
+    return ok;
+  }
+
+  Future<bool> _write(Uint8List data) async {
+    final timeout = Duration(seconds: 15 + data.length ~/ 4096);
+    final ok = await _guard(() => _transport.write(data), timeout);
+    if (!ok) stateNotifier.value = BluetoothConnectionState.disconnected;
+    return ok;
+  }
+
+  /// Batas waktu yang benar-benar menghentikan operasi native, bukan sekadar
+  /// berhenti menunggu.
+  Future<bool> _guard(Future<bool> Function() action, Duration timeout) async {
     try {
-      final result = await PrintBluetoothThermal.writeString(
-        printText: PrintTextSize(size: 1, text: '$text\n'),
-      );
-      return result;
+      return await action().timeout(timeout);
+    } on TimeoutException {
+      await _transport.abort();
+      return false;
     } catch (e) {
-      debugPrint('[SDR-BT] sendText error: $e');
-      _lastError = e.toString();
-      _state = BluetoothConnectionState.error;
+      debugPrint('[SDR-BT] transport error: $e');
       return false;
     }
   }
 
-  /// Reset state
-  void reset() {
-    _state = BluetoothConnectionState.disconnected;
-    _lastError = null;
+  Future<T> _exclusive<T>(Future<T> Function() action) {
+    _pending++;
+    final run = _tail.then((_) => action()).whenComplete(() => _pending--);
+    _tail = run.then<void>((_) {}, onError: (_) {});
+    return run;
   }
 }

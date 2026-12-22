@@ -4,7 +4,7 @@
 |---|---|
 | **Nama Aplikasi** | dPrinter Mart |
 | **Kode Dokumen** | `DPM-DOC-02-TDD` |
-| **Versi Aplikasi** | 1.0.3 |
+| **Versi Aplikasi** | 1.0.4 (belum dirilis) |
 | **Platform** | Flutter (Dart ^3.5), Kotlin, Android target SDK 36 |
 | **Acuan** | [01 BRD/FSD](01-BRD-dan-FSD-Spesifikasi-Fungsional.md), [04 API](04-Spesifikasi-API-dan-Titik-Ekstensi.md), [07 Checklist](07-Checklist-Pengembangan-dan-Kesiapan-Produksi.md) |
 | **Posisi Checklist** | Desain teknis dan arsitektur (nomor checklist: To be confirmed) |
@@ -23,17 +23,19 @@
 3. Sederhana dan proporsional; tidak menambah dependency tanpa kebutuhan.
 4. Kontrak API berversi antara app dan modul Odoo. **[Target]**
 
-### 1.2 Alur Sekarang
+### 1.2 Alur Sekarang (1.0.4)
 
 ```text
-PWA POS Odoo ──POST http://127.0.0.1:8080/print──▶ PrintServerService (shelf)
-                                                     │  dibuat & dikendalikan MainShell (UI)
+PWA POS Odoo ──POST http://127.0.0.1:8080/print──▶ PrintServerService
                                                      ▼
-                                               EscPosFormatter
+                                               EscPosFormatter (pengaturan terbaru)
                                                      ▼
-                                               SdrBluetoothService ──▶ Printer
+                                               SdrBluetoothService (satu job pada satu waktu)
+                                                     ▼
+                                               Plugin Bluetooth (thread latar) ──▶ Printer
 
-SdrForegroundService: notifikasi saja (tidak menjalankan server)
+Semua di atas berjalan di engine Flutter yang dipertahankan MainActivity.
+SdrForegroundService menjaga prosesnya tetap hidup selama server aktif.
 ```
 
 ### 1.3 Alur Target
@@ -72,10 +74,12 @@ Bluetooth (legacy, `CONNECT`, `SCAN`), lokasi, internet, status jaringan dan Wi-
 
 | Komponen | Tanggung jawab | Catatan |
 |---|---|---|
-| `PrintServerService` | HTTP loopback, routing, laci kasir | Siklus hidup di UI |
+| `PrintServerService` | HTTP loopback, routing, laci kasir | Batas waktu job 4 detik, di bawah timeout POS |
 | `EscPosFormatter` | JSON ke byte ESC/POS | Teruji sebagian oleh unit test |
-| `SdrBluetoothService` | Connect (5 percobaan), kirim (3 percobaan), auto-reconnect | Tanpa heartbeat dan tanpa serialisasi job |
-| `SdrForegroundService` | Notifikasi, `START_STICKY` | Tidak memiliki server |
+| `SdrBluetoothService` | Antrean satu jalur, sambung ulang otomatis tiap 15 sampai 60 detik, batas waktu yang menghentikan operasi native | Job tidak disimpan ke disk |
+| `PrinterTransport` | Batas antara layanan dan plugin; diganti printer tiruan saat test | |
+| `BackgroundMonitor` | Mendeteksi aplikasi dibekukan di latar | Memakai jam monotonik |
+| `SdrForegroundService` | Menjaga proses, notifikasi status printer, peringatan bila layanan terhenti | Server berjalan di engine Flutter |
 | `SdrPrintService` | Layanan cetak Android, menyalin PDF lalu broadcast ke `MainActivity` | Lihat 5.4 |
 | `PrintHistoryService` | Riwayat di SharedPreferences | Maks. 500 |
 | `CrashLogService` | Log berkas | Maks. 1000 baris |
@@ -83,13 +87,17 @@ Bluetooth (legacy, `CONNECT`, `SCAN`), lokasi, internet, status jaringan dan Wi-
 ## 5. Mekanisme Kunci
 
 ### 5.1 Menyalakan server
-`MainShell` memuat preferensi; bila auto-start aktif dan printer terpilih: jalankan foreground service, connect Bluetooth, bind `127.0.0.1:port`.
+Server HTTP dinyalakan lebih dulu, lalu foreground service, lalu printer disambungkan. Printer yang mati tidak menghalangi server.
 
-### 5.2 Penghentian
-`MainShell.dispose()` menghentikan server dan memutus Bluetooth. Kendala di video berbeda: prosesnya masih hidup tetapi dibekukan di latar belakang pada versi 1.0.2 (lihat [07 bagian 1.1](07-Checklist-Pengembangan-dan-Kesiapan-Produksi.md)).
+### 5.2 Siklus hidup
+`MainActivity` memakai `FlutterEngine` bersama. Bila Activity ditutup selagi layanan aktif, engine dan server tetap berjalan; bila layanan tidak aktif, engine dihancurkan. Bila sistem mematikan proses, Android menghidupkan service tanpa server; service lalu menampilkan "Layanan cetak terhenti" dan berhenti.
+
+Kendala di video disebabkan proses yang dibekukan pada versi 1.0.2 (lihat [07 bagian 1.1](07-Checklist-Pengembangan-dan-Kesiapan-Produksi.md)).
 
 ### 5.3 Pengiriman
-Cek koneksi, reconnect bila perlu, kirim byte, coba ulang maksimal 3 kali. Gagal dijawab HTTP 500; tidak ada antrean.
+- Job yang belum mulai dalam 4 detik dibatalkan dan tidak tercetak belakangan.
+- Pengiriman yang terputus di tengah tidak diulang otomatis, karena sebagian struk mungkin sudah tercetak.
+- Batas waktu menutup socket, sehingga printer yang tertahan (misalnya kertas habis) tidak memblokir job berikutnya.
 
 ### 5.4 Layanan cetak Android
 Broadcast hanya diterima `MainActivity` yang hidup. Bila Activity tidak ada, job tetap ditandai selesai, berkas dihapus setelah 60 detik, dan tidak tercetak (pembacaan kode, belum diuji).
@@ -100,7 +108,8 @@ Broadcast hanya diterima `MainActivity` yang hidup. Bila Activity tidak ada, job
 |---|---|---|
 | 01 | Server cetak lokal, bukan IoT Box | Berlaku |
 | 02 | Bind loopback saja | Berlaku; ditinjau bila skema LAN diperlukan |
-| 03 | Server dipindah ke lapisan service. Opsi: (a) engine Flutter headless di foreground service, memakai ulang formatter Dart; (b) server native Kotlin, lebih tahan tetapi formatter ditulis ulang | Usulan: (a), setelah prototipe membuktikan bertahan di tablet target |
+| 03a | 1.0.4: engine Flutter dipertahankan melewati Activity | Diterapkan; perlu uji perangkat nyata |
+| 03b | 1.1.0: engine dijalankan langsung oleh service agar hidup setelah boot | Usulan |
 | 04 | Tidak memakai Dio karena aplikasi adalah server | Usulan |
 | 05 | Riverpod untuk state | Berlaku |
 
@@ -110,7 +119,7 @@ Prinsip: andalkan mekanisme resmi Android, jadikan pengaturan khusus merek sebag
 
 | Perbedaan | Kondisi sekarang | Rancangan |
 |---|---|---|
-| Penghemat baterai tiap merek | Pintasan auto-start untuk Xiaomi, Oppo, Vivo, Huawei, Samsung, OnePlus, Asus, Letv, Meizu; merek lain diarahkan ke info aplikasi | Foreground service sebagai dasar; panduan per merek; tambah merek dari data outlet (kandidat: Realme, Infinix, Tecno, itel, Advan) |
+| Penghemat baterai tiap merek | Pintasan auto-start untuk Xiaomi, Oppo, Vivo, Huawei, Samsung, OnePlus, Asus, Letv, Meizu, dan Infinix/Tecno/itel (yang terakhir belum diuji); merek lain diarahkan ke info aplikasi | Foreground service sebagai dasar; panduan per merek; tambah merek dari data outlet (kandidat: Realme, Infinix, Tecno, itel, Advan) |
 | Status auto-start | Dianggap selesai begitu halaman dibuka; Android tidak menyediakan cara membacanya | Buktikan dengan uji latar belakang, bukan centang |
 | Versi Android | Minimum API 24, target API 36 | Tangani per versi: izin Bluetooth (31), notifikasi (33), tipe service (34) |
 | Ukuran layar | Dikunci portrait; hampir tanpa tata letak adaptif | Tata letak menurut lebar: HP di bawah 600 dp, tablet 600 dp ke atas |
@@ -118,9 +127,9 @@ Prinsip: andalkan mekanisme resmi Android, jadikan pengaturan khusus merek sebag
 | RAM kecil | PWA dan dPrinter berjalan bersamaan | Service tanpa UI, batasi ukuran gambar, uji pada RAM 2 sampai 3 GB |
 | Printer | Ukuran buffer dan kecepatan berbeda | Kirim bertahap dengan jeda yang dapat diatur, di luar main thread |
 
-**Uji Kesiapan:** layar yang menjalankan pemeriksaan izin, server, printer, dan uji cetak saat aplikasi di latar. Hasilnya menentukan status siap.
+**Uji Kesiapan:** sejak 1.0.4, layar Troubleshoot memeriksa Bluetooth, izin, pairing, sambungan printer, server, izin baterai, dan ketahanan di latar belakang. Menghubungkan hasilnya ke status siap di beranda masih **[Target]**.
 
-**Diagnosis:** merek, model, versi Android, versi aplikasi, dan status tiap pemeriksaan ikut dalam log yang dikirim ke support. Kode sekarang belum mencatat informasi perangkat.
+**Diagnosis:** merek, model, versi Android, versi aplikasi, dan status tiap pemeriksaan ikut dalam log yang dikirim ke support. Merek, model, dan versi Android sudah dicatat di log sejak 1.0.4.
 
 ## 6. Internasionalisasi
 
@@ -135,6 +144,6 @@ Server hanya loopback, tanpa autentikasi, CORS `*`. Aplikasi atau halaman web la
 | Aspek | Batas sekarang |
 |---|---|
 | Perangkat | 1 tablet atau HP dan 1 printer per titik kasir; jumlah outlet tidak dibatasi karena setiap perangkat berdiri sendiri |
-| Konkurensi | Request paralel tidak diserialisasi |
+| Konkurensi | Satu job pada satu waktu |
 | Ukuran payload | Tidak dibatasi |
 | Antrean offline | Tidak ada |

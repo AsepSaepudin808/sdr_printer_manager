@@ -1,0 +1,6 @@
+# Salin menjadi key.properties lalu isi. key.properties dan *.jks tidak boleh masuk git.
+# storeFile relatif terhadap folder android/.
+storeFile=dprinter-release.jks
+storePassword=
+keyAlias=dprinter
+keyPassword=

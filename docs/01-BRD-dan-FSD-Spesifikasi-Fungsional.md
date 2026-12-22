@@ -4,7 +4,7 @@
 |---|---|
 | **Nama Aplikasi** | dPrinter Mart (`sdr_printer_manager`) |
 | **Kode Dokumen** | `DPM-DOC-01-BRD-FSD` |
-| **Versi Aplikasi** | 1.0.3 |
+| **Versi Aplikasi** | 1.0.4 (belum dirilis) |
 | **Platform** | Android (Flutter) + Odoo 18.0 Community POS (PWA) |
 | **Acuan** | [02 TDD](02-TDD-Arsitektur-dan-Spesifikasi-Teknis.md), [04 API](04-Spesifikasi-API-dan-Titik-Ekstensi.md), [05 UI/UX](05-Desain-UI-UX.md), [07 Checklist](07-Checklist-Pengembangan-dan-Kesiapan-Produksi.md) |
 | **Posisi Checklist** | No. 1 (BRD), 6 sampai 7 (FSD), 8 (user stories), 12 (business rules) dalam checklist dokumen pengembangan dRetail; digabung dalam satu file |
@@ -12,7 +12,7 @@
 | **Status** | Draf; disusun dari kode dan video lapangan, belum dikonfirmasi pemilik produk |
 | **Penyusun** | Tim Pengembang dRetail (PT Sarana Digital Ritel) |
 
-Penanda **[Target]** = belum ada di kode, direncanakan. Tanpa penanda = perilaku versi 1.0.3 menurut kode.
+Penanda **[Target]** = belum ada di kode, direncanakan. Tanpa penanda = perilaku versi 1.0.4 menurut kode.
 
 ---
 
@@ -54,7 +54,7 @@ Ukuran keberhasilan (usulan, perlu persetujuan): 100% struk tercetak pada uji 3 
 ## 3. Spesifikasi Fungsional per Layar (FSD)
 
 ### 3.1 Beranda
-Status printer dan server, tombol aktifkan/nonaktifkan, pilih printer, port (1024 sampai 65535, bawaan 8080), tes cetak pendek dan lengkap, log aktivitas, opsi **Aktifkan Otomatis** (bawaan mati).
+Status printer dan server, tombol aktifkan/nonaktifkan, pilih printer, port (1024 sampai 65535, bawaan 8080), tes cetak pendek dan lengkap, log aktivitas, opsi **Aktifkan Otomatis** (bawaan aktif).
 
 ### 3.2 Pindai dan Koneksi Printer
 Daftar perangkat terpasang dan hasil pindai; pairing dengan PIN `0000`; pelepasan pairing; bantuan troubleshooting.
@@ -63,7 +63,7 @@ Daftar perangkat terpasang dan hasil pindai; pairing dengan PIN `0000`; pelepasa
 Ukuran kertas (58/80/100 mm), karakter per baris, feed tambahan, auto cut, mode laci kasir, laci kasir pada session summary, cetak QRIS.
 
 ### 3.4 Pengaturan Aplikasi
-Bahasa (ID/EN), Langsung Cetak, Layanan Cetak Android, kirim log, reset data.
+Bahasa (ID/EN), pintasan pengaturan cetak Android, kirim log, reset data. Sakelar **Langsung Cetak** dihapus di 1.0.4 karena tidak pernah berpengaruh.
 
 ### 3.5 Teks, Gambar, PDF, Statistik
 Cetak teks bebas, gambar dari galeri, PDF per halaman; riwayat cetak (maksimal 500 entri) dengan filter tanggal.
@@ -75,7 +75,7 @@ Pengaturan POS **PoS Direct Print**: URL, timeout (bawaan 5 detik), auto print. 
 
 | Kode | Aturan |
 |---|---|
-| BR-01 | Server tidak diaktifkan sebelum printer dipilih dan tersambung. |
+| BR-01 | Server dapat aktif setelah printer dipilih, walau printer belum menyala; printer disambungkan otomatis. |
 | BR-02 | Laci kasir dibuka sebelum atau sesudah cetak hanya untuk struk penjualan, sesuai pengaturan. |
 | BR-03 | Laci kasir pada session summary mengikuti pengaturan terpisah. |
 | BR-04 | Bila cetak QRIS dimatikan, permintaan dijawab `ok` tanpa mencetak. |

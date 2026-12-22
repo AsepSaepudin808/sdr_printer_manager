@@ -1,10 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../providers/app_state_provider.dart';
 import '../providers/bluetooth_provider.dart';
+import '../services/background_monitor.dart';
 import '../services/bluetooth_scan_helper.dart';
+import '../services/foreground_service_helper.dart';
 import '../services/bluetooth_settings_helper.dart';
 import '../utils/strings.dart';
 
@@ -14,7 +19,6 @@ class _DiagStep {
   final String title;
   final String description;
   final IconData icon;
-  _StepStatus status = _StepStatus.pending;
   String? actionLabel;
   VoidCallback? onAction;
 
@@ -37,14 +41,10 @@ class ConnectionTroubleshootScreen extends ConsumerStatefulWidget {
 
 class _ConnectionTroubleshootScreenState
     extends ConsumerState<ConnectionTroubleshootScreen> {
-  late List<_DiagStep> _steps;
+  List<_DiagStep> _steps = const [];
+  // Dipisah dari _steps karena daftar langkah dibuat ulang setiap build.
+  final List<_StepStatus> _statuses = List.filled(7, _StepStatus.pending);
   bool _running = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _steps = _buildSteps();
-  }
 
   List<_DiagStep> _buildSteps() {
     return [
@@ -80,14 +80,63 @@ class _ConnectionTroubleshootScreenState
         actionLabel: S.troubleshootConnectionAction,
         onAction: () => _runCheck(3),
       ),
+      _DiagStep(
+        title: S.troubleshootServerTitle,
+        description: S.troubleshootServerDesc,
+        icon: Icons.dns_rounded,
+        actionLabel: S.troubleshootCheck,
+        onAction: () => _runCheck(4),
+      ),
+      _DiagStep(
+        title: S.troubleshootBatteryTitle,
+        description: S.troubleshootBatteryDesc,
+        icon: Icons.battery_saver_rounded,
+        actionLabel: S.troubleshootAllow,
+        onAction: () async {
+          await ForegroundServiceHelper.requestIgnoreBatteryOptimizations();
+          await _runCheck(5);
+        },
+      ),
+      _DiagStep(
+        title: S.troubleshootBackgroundTitle,
+        description: _backgroundDescription(),
+        icon: Icons.nights_stay_rounded,
+        actionLabel: S.troubleshootCheck,
+        onAction: () => _runCheck(6),
+      ),
     ];
   }
 
+  String _backgroundDescription() {
+    final report = backgroundMonitor.lastReport;
+    if (report == null) return S.troubleshootBackgroundNotTested;
+    return report.frozen
+        ? S.appFrozen(report.longestGap.inSeconds)
+        : S.troubleshootBackgroundOk(report.duration.inSeconds);
+  }
+
+  Future<bool> _serverResponds() async {
+    final port = ref.read(serverStateProvider).port;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final request = await client.get('127.0.0.1', port, '/status');
+      final response =
+          await request.close().timeout(const Duration(seconds: 3));
+      final body = await response.transform(utf8.decoder).join();
+      return (jsonDecode(body) as Map)['server'] == 'dPrinter Mart';
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> _runCheck(int index) async {
-    setState(() => _steps[index].status = _StepStatus.checking);
+    if (!mounted) return;
+    setState(() => _statuses[index] = _StepStatus.checking);
     final result = await _check(index);
     if (!mounted) return;
-    setState(() => _steps[index].status = result);
+    setState(() => _statuses[index] = result);
   }
 
   Future<_StepStatus> _check(int index) async {
@@ -114,7 +163,18 @@ class _ConnectionTroubleshootScreenState
         final printer = config.printer;
         if (printer == null) return _StepStatus.fail;
         final bt = ref.read(bluetoothServiceProvider);
-        return await bt.checkConnection() ? _StepStatus.ok : _StepStatus.fail;
+        final connected = await bt.connect(printer.address);
+        return connected ? _StepStatus.ok : _StepStatus.fail;
+      case 4:
+        return await _serverResponds() ? _StepStatus.ok : _StepStatus.fail;
+      case 5:
+        return await ForegroundServiceHelper.isIgnoringBatteryOptimizations()
+            ? _StepStatus.ok
+            : _StepStatus.fail;
+      case 6:
+        final report = backgroundMonitor.lastReport;
+        if (report == null) return _StepStatus.pending;
+        return report.frozen ? _StepStatus.fail : _StepStatus.ok;
     }
     return _StepStatus.fail;
   }
@@ -128,7 +188,7 @@ class _ConnectionTroubleshootScreenState
     }
     if (!mounted) return;
     setState(() => _running = false);
-    final allOk = _steps.every((s) => s.status == _StepStatus.ok);
+    final allOk = _statuses.every((s) => s == _StepStatus.ok);
     if (allOk) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(S.troubleshootAllPassed),
@@ -217,7 +277,7 @@ class _ConnectionTroubleshootScreenState
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(children: [
-          _statusIcon(step.status),
+          _statusIcon(_statuses[index]),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -236,7 +296,7 @@ class _ConnectionTroubleshootScreenState
           if (step.actionLabel != null)
             TextButton(
               onPressed: () {
-                if (step.status == _StepStatus.checking) return;
+                if (_statuses[index] == _StepStatus.checking) return;
                 step.onAction?.call();
               },
               child: Text(step.actionLabel!,

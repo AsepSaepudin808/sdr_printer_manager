@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'constants.dart';
+
 // LANGUAGE MODEL
 class SLanguage {
   final String code;
@@ -448,16 +450,6 @@ class S {
         id: 'Ijin dibutuhkan supaya aplikasi bisa menampilkan notifikasi',
         en: 'Permission needed so the app can show notifications',
         ms: 'Kebenaran diperlukan supaya aplikasi boleh memaparkan notifikasi',
-      );
-  static String get directPrint => withLang(
-        id: 'Langsung Cetak',
-        en: 'Direct Print',
-        ms: 'Cetak Terus',
-      );
-  static String get directPrintDesc => withLang(
-        id: 'Aplikasi akan langsung cetak ketika menerima data dari POS',
-        en: 'App will print immediately when receiving data from POS',
-        ms: 'Aplikasi akan terus mencetak apabila menerima data dari POS',
       );
   static String get printerConnection => withLang(
         id: 'Koneksi Printer',
@@ -1368,8 +1360,8 @@ class S {
         en: 'No log yet. Try again after a crash occurs.',
       );
   static String get crashLogSubject => withLang(
-        id: 'Log crash dari dPrinter Mart V1.0.3',
-        en: 'Crash log from dPrinter Mart V1.0.3',
+        id: 'Log crash dari dPrinter Mart V${AppConstants.appVersion}',
+        en: 'Crash log from dPrinter Mart V${AppConstants.appVersion}',
       );
   static String get logCleared => withLang(
         id: 'Log dihapus',
@@ -1533,5 +1525,65 @@ class S {
   static String get aboutDescription => withLang(
         id: 'Aplikasi pengelola koneksi printer Bluetooth thermal untuk PoS dRetail Mart.',
         en: 'Bluetooth thermal printer connection manager for dRetail Mart PoS.',
+      );
+
+  // Layanan latar belakang
+  static String get printerWaiting => withLang(
+        id: 'Menunggu Printer',
+        en: 'Waiting for Printer',
+      );
+  static String notifReady(String printer) => withLang(
+        id: 'Siap mencetak ke $printer',
+        en: 'Ready to print to $printer',
+      );
+  static String notifWaiting(String printer) => withLang(
+        id: 'Menunggu printer $printer. Pastikan printer menyala',
+        en: 'Waiting for printer $printer. Make sure it is on',
+      );
+  static String get backgroundNotProtected => withLang(
+        id: 'Server aktif, tetapi bisa terhenti di latar belakang. Periksa izin Bluetooth',
+        en: 'Server is on but may stop in the background. Check the Bluetooth permission',
+      );
+  static String get waitingForPrinter => withLang(
+        id: 'Server aktif. Printer akan tersambung otomatis saat menyala',
+        en: 'Server is on. The printer will connect automatically once it is on',
+      );
+  static String appFrozen(int seconds) => withLang(
+        id: '⚠️ Aplikasi dibekukan $seconds detik di latar belakang. Periksa izin baterai dan auto-start',
+        en: '⚠️ The app was frozen for $seconds seconds in the background. Check battery and auto-start settings',
+      );
+  static String get troubleshootServerTitle => withLang(
+        id: 'Server cetak',
+        en: 'Print server',
+      );
+  static String get troubleshootServerDesc => withLang(
+        id: 'Server menjawab permintaan dari POS',
+        en: 'Server answers requests from the POS',
+      );
+  static String get troubleshootBatteryTitle => withLang(
+        id: 'Izin baterai',
+        en: 'Battery permission',
+      );
+  static String get troubleshootBatteryDesc => withLang(
+        id: 'Aplikasi dikecualikan dari penghemat baterai',
+        en: 'App is excluded from battery optimization',
+      );
+  static String get troubleshootBackgroundTitle => withLang(
+        id: 'Tetap aktif di latar belakang',
+        en: 'Stays active in the background',
+      );
+  static String get troubleshootBackgroundNotTested => withLang(
+        id: 'Belum diuji. Nyalakan server, tekan Home, pakai POS minimal 1 menit, lalu buka lagi',
+        en: 'Not tested. Turn on the server, press Home, use the POS for at least 1 minute, then return',
+      );
+  static String troubleshootBackgroundOk(int seconds) => withLang(
+        id: 'Lulus: tetap berjalan selama $seconds detik di latar belakang',
+        en: 'Passed: kept running for $seconds seconds in the background',
+      );
+  static String get troubleshootCheck => withLang(id: 'Cek', en: 'Check');
+  static String get troubleshootAllow => withLang(id: 'Izinkan', en: 'Allow');
+  static String get openAndroidPrintSettings => withLang(
+        id: 'Buka pengaturan cetak Android',
+        en: 'Open Android print settings',
       );
 }

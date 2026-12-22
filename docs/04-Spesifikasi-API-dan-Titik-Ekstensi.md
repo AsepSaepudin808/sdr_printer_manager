@@ -4,7 +4,7 @@
 |---|---|
 | **Nama Aplikasi** | dPrinter Mart |
 | **Kode Dokumen** | `DPM-DOC-04-API` |
-| **Versi** | App 1.0.3, modul `sdr_print_direct_pos` 18.0.1.2.0 |
+| **Versi** | App 1.0.4 (belum dirilis), modul `sdr_print_direct_pos` 18.0.1.2.0 |
 | **Acuan** | [02 TDD](02-TDD-Arsitektur-dan-Spesifikasi-Teknis.md) |
 | **Posisi Checklist** | Spesifikasi API (nomor checklist: To be confirmed) |
 | **Tanggal Pembaruan** | 22 Desember 2026 |
@@ -15,19 +15,29 @@
 
 ## 1. Konvensi Umum
 
-Basis `http://127.0.0.1:8080`. JSON UTF-8. Jawaban `{"status":"ok|error","message":"..."}`. Semua jawaban memuat `Access-Control-Allow-Origin: *`. Belum ada autentikasi dan versi kontrak.
+Basis `http://127.0.0.1:8080`. JSON UTF-8. Jawaban `{"status":"ok|error","message":"..."}`. Semua jawaban memuat `Access-Control-Allow-Origin: *`. Belum ada autentikasi dan versi kontrak. Sejak 1.0.4 kegagalan juga memuat `code`.
 
 ## 2. Route HTTP
 
 | Method | Path | Fungsi | Jawaban |
 |---|---|---|---|
 | GET | `/status` | `status`, `server`, `version`, `printer_connected` | 200 |
-| GET | `/test-print?type=test_short\|test_long` | Tes cetak | 200 / 500 |
-| POST | `/print` | Cetak | 200 / 400 / 500 |
-| POST | `/print-qris` | Struk QRIS | 200 / 500 |
+| GET | `/test-print?type=test_short\|test_long` | Tes cetak | 200 / 500 / 503 |
+| POST | `/print` | Cetak | 200 / 400 / 500 / 503 |
+| POST | `/print-qris` | Struk QRIS | 200 / 400 / 500 / 503 |
 | OPTIONS | `/status`, `/print`, `/print-qris` | Preflight, termasuk Private Network Access | 200 |
 
 `printer_connected` berasal dari status tersimpan, bukan pemeriksaan saat itu.
+
+| HTTP | `code` | Arti | Boleh cetak ulang |
+|---|---|---|---|
+| 400 | `invalid_payload` | Data tidak valid | Tidak, perbaiki data |
+| 500 | `internal_error` | Gagal membentuk struk | Tidak |
+| 503 | `printer_offline` | Printer tidak tersambung; tidak ada yang tercetak | Ya |
+| 503 | `printer_busy` | Job lain masih berjalan; tidak ada yang tercetak | Ya |
+| 503 | `print_interrupted` | Terputus saat mencetak | Periksa struk dulu |
+
+Versi 1.0.3 menjawab 500 untuk semua kegagalan. Modul Odoo saat ini hanya memeriksa berhasil atau tidak, sehingga tetap kompatibel.
 
 ### 2.1 `POST /print`
 

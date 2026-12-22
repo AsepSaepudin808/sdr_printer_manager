@@ -1,6 +1,8 @@
 # 🖨️ dPrinter Mart
 
-**Versi 1.0.2** | Package: `id.dprinter.mart` | Min SDK: Android 5.0+ (API 21)
+**Versi 1.0.4** | Package: `id.dprinter.mart` | Min SDK: Android 7.0 (API 24)
+
+Dokumentasi lengkap: [docs/](docs/) · Riwayat perubahan: [CHANGELOG.md](CHANGELOG.md)
 
 Aplikasi Android berbasis **Flutter** yang berfungsi sebagai **Local Print Server** untuk menjembatani sistem kasir **Odoo 18 POS** dengan **Printer Thermal Bluetooth**, tanpa memerlukan perangkat keras IoT Box.
 
@@ -14,7 +16,7 @@ Aplikasi Android berbasis **Flutter** yang berfungsi sebagai **Local Print Serve
 | 🧾 **Full & Basic Receipt** | Dua mode struk — lengkap dan ringkas |
 | 📊 **Session Summary** | Laporan ringkasan sesi kasir (Gross Sales, DPP, PPN, Pembayaran, Kas) |
 | 💰 **Cash Drawer** | Kontrol laci kasir otomatis sebelum/sesudah cetak |
-| 🔄 **Print Queue** | Antrian otomatis dengan retry saat koneksi kembali |
+| 🔄 **Sambung Ulang Otomatis** | Printer tersambung kembali sendiri saat menyala |
 | ⚡ **Auto-Print** | Cetak otomatis setelah validasi pembayaran di Odoo POS |
 | 📝 **Free Text Print** | Cetak teks bebas langsung dari aplikasi |
 | 🖼️ **Image Print** | Cetak gambar dari galeri ke printer thermal |
@@ -71,7 +73,7 @@ Aplikasi Android berbasis **Flutter** yang berfungsi sebagai **Local Print Serve
 
 | Komponen | Minimum | Direkomendasikan |
 |----------|---------|------------------|
-| **Android Version** | 5.0 Lollipop (API 21) | Android 10+ (API 29) |
+| **Android Version** | 7.0 Nougat (API 24) | Android 10+ (API 29) |
 | **RAM** | 2 GB | 3 GB atau lebih |
 | **Penyimpanan** | 100 MB | 200 MB atau lebih |
 | **Bluetooth** | Bluetooth 4.0 (BLE) | Bluetooth 5.0+ |
@@ -80,8 +82,6 @@ Aplikasi Android berbasis **Flutter** yang berfungsi sebagai **Local Print Serve
 
 | Versi | API | Status |
 |-------|-----|--------|
-| Android 5.0 - 5.1 (Lollipop) | 21-22 | ✅ Supported |
-| Android 6.0 (Marshmallow) | 23 | ✅ Supported |
 | Android 7.0 - 8.1 (Nougat/Oreo) | 24-27 | ✅ Supported |
 | Android 9.0 (Pie) | 28 | ✅ Supported |
 | Android 10.0 | 29 | ✅ Supported |
@@ -136,11 +136,9 @@ sdr_printer_manager/
 │   │   ├── server_provider.dart       # Provider HTTP server
 │   │   ├── history_provider.dart      # Provider riwayat
 │   │   ├── logs_provider.dart         # Provider log aktivitas
-│   │   └── print_queue_provider.dart  # Provider antrian cetak
 │   ├── services/
 │   │   ├── bluetooth_service.dart     # Koneksi Bluetooth + retry
 │   │   ├── print_server_service.dart   # HTTP Server (port 8080)
-│   │   ├── print_queue_service.dart    # Manajemen antrian offline
 │   │   ├── print_history_service.dart  # Simpan riwayat cetak
 │   │   └── foreground_service_helper.dart  # Foreground service
 │   ├── screens/
@@ -279,7 +277,7 @@ APK hasil build: `build/app/outputs/flutter-apk/app-release.apk`
 ### 2. Aktifkan Server
 1. Ketuk tombol **"Aktifkan Printer"**
 2. Status berubah menjadi **"Printer Aktif"** (hijau)
-3. URL Server: `http://192.168.1.100:8080`
+3. URL Server: `http://127.0.0.1:8080` (POS dan dPrinter di perangkat yang sama)
 
 ### 3. Konfigurasi Odoo POS
 1. Buka **POS > Configuration > Settings**
@@ -295,8 +293,8 @@ APK hasil build: `build/app/outputs/flutter-apk/app-release.apk`
 |------|-------|
 | **Nama** | dPrinter Mart |
 | **Package ID** | `id.dprinter.mart` |
-| **Versi** | 1.0.2 |
-| **Min SDK** | Android 5.0+ (API 21) |
+| **Versi** | 1.0.4 |
+| **Min SDK** | Android 7.0 (API 24) |
 | **Target SDK** | 36 |
 | **HTTP Port** | 8080 |
 

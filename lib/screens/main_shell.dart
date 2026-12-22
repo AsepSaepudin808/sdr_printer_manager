@@ -13,6 +13,8 @@ import '../providers/bluetooth_provider.dart';
 import '../providers/escpos_formatter_provider.dart';
 import '../providers/server_provider.dart';
 import '../providers/history_provider.dart';
+import '../services/background_monitor.dart';
+import '../services/crash_log_service.dart';
 import '../services/print_server_service.dart';
 import '../services/bluetooth_service.dart';
 import '../services/foreground_service_helper.dart';
@@ -48,7 +50,8 @@ class MainShell extends ConsumerStatefulWidget {
   ConsumerState<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends ConsumerState<MainShell> {
+class _MainShellState extends ConsumerState<MainShell>
+    with WidgetsBindingObserver {
   static const MethodChannel _printJobChannel =
       MethodChannel('id.dretail.sdr_printer_manager/print_job');
 
@@ -84,12 +87,39 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   void initState() {
     super.initState();
-    _loadPrefs();
+    WidgetsBinding.instance.addObserver(this);
+    _loadPrefs(allowAutoStart: true);
     _setupListeners();
+    _logDeviceInfo();
     _setupPrintJobChannel();
     ref.read(historyNotifierProvider.notifier).load();
     TestPrintTemplate.preloadLogo();
     _checkPermissionsAndOnboard();
+  }
+
+  Future<void> _logDeviceInfo() async {
+    final device = await ForegroundServiceHelper.deviceSummary();
+    await crashLogService.log(
+        'INFO', 'dPrinter Mart ${AppConstants.appVersion} | $device');
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && _serverRunning) {
+      backgroundMonitor.onPaused();
+    } else if (state == AppLifecycleState.resumed) {
+      final report = backgroundMonitor.onResumed();
+      if (report == null) return;
+      crashLogService.log(
+          report.frozen ? 'WARN' : 'INFO',
+          'Latar belakang ${report.duration.inSeconds}s, '
+              'jeda terpanjang ${report.longestGap.inSeconds}s');
+      if (report.frozen) {
+        final message = S.appFrozen(report.longestGap.inSeconds);
+        _addLog(message);
+        _toast(message, err: true);
+      }
+    }
   }
 
   Future<void> _checkPermissionsAndOnboard() async {
@@ -169,28 +199,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     _printN.setStatus(S.processingJob(name));
     _addLog(S.receivingJob(name));
 
-    final connected = await _bt.checkConnection();
-    if (!connected) {
-      final a = _bt.lastAddress ?? _printer?.address;
-      if (a != null && a.isNotEmpty) {
-        _addLog(S.reconnecting);
-        _printN.setStatus(S.reconnecting);
-        final reconOk = await _bt.connect(a);
-        if (!reconOk) {
-          _addLog(S.printerDisconnected);
-          _printN.setIsPrinting(false);
-          _printN.setStatus(S.printerDisconnected);
-          return;
-        }
-        _addLog(S.printerConnected);
-        _configN.setBtConnected(true);
-      } else {
-        _addLog(S.printerNotConnected);
-        _printN.setIsPrinting(false);
-        _printN.setStatus(S.printerNotConnected);
-        return;
-      }
-    }
+    if (!await _ensurePrinter()) return;
 
     PdfDocument? document;
     try {
@@ -250,19 +259,18 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _printJobChannel.setMethodCallHandler(null);
     _portCtrl.dispose();
-    _server.stop();
-    _bt.disconnect();
     super.dispose();
   }
 
-  Future<void> _loadPrefs() async {
+  Future<void> _loadPrefs({bool allowAutoStart = false}) async {
     final p = await SharedPreferences.getInstance();
     final port = p.getInt('server_port') ?? 8080;
     _portCtrl.text = port.toString();
     _serverN.setPort(port);
-    _configN.setAutoStart(p.getBool('auto_start') ?? false);
+    _configN.setAutoStart(p.getBool('auto_start') ?? true);
     ref.read(printCountProvider.notifier).set(p.getInt('print_count') ?? 0);
 
     final ps = p.getString('paper_size') ?? 'mm58';
@@ -304,9 +312,8 @@ class _MainShellState extends ConsumerState<MainShell> {
       _configN.setPrinter(PrinterDevice(address: addr, name: name));
     }
 
-    if (_config.autoStart && _printer != null) {
-      await Future.delayed(const Duration(milliseconds: 800));
-      _startServer();
+    if (allowAutoStart && _config.autoStart && _printer != null) {
+      await _startServer();
     }
   }
 
@@ -323,6 +330,21 @@ class _MainShellState extends ConsumerState<MainShell> {
       _recordHistory(type, label, success, dataSize);
     };
     _server.onStatusChange = (r) => _serverN.setRunning(r);
+    _bt.stateNotifier.addListener(_onPrinterStateChanged);
+    ForegroundServiceHelper.onStopRequested(_stopServer);
+  }
+
+  void _onPrinterStateChanged() {
+    // Status "connecting" hanya sementara; menampilkannya membuat notifikasi berkedip.
+    if (!mounted || _bt.state == BluetoothConnectionState.connecting) return;
+    if (_config.btConnected == _bt.isConnected) return;
+    _configN.setBtConnected(_bt.isConnected);
+    if (_serverRunning) ForegroundServiceHelper.start(_notificationText);
+  }
+
+  String get _notificationText {
+    final name = _printer?.name ?? S.printer;
+    return _bt.isConnected ? S.notifReady(name) : S.notifWaiting(name);
   }
 
   void _addLog(String m) {
@@ -339,43 +361,69 @@ class _MainShellState extends ConsumerState<MainShell> {
       return;
     }
 
-    await ForegroundServiceHelper.start();
-
     _serverN.setConnecting(true);
-    final ok = await _bt.connect(_printer!.address);
-    _serverN.setConnecting(false);
-    if (!ok) {
-      _addLog(S.printerConnectFail);
-      _toast(S.printerConnectFail, err: true);
-      return;
-    }
-    _configN.setBtConnected(true);
-    _addLog(S.printerConnected);
-    _server.setCashDrawerMode(_cashDrawerMode);
-    _server.setSessionSummaryCashDrawer(_sessionSummaryCashDrawer);
+    final address = _printer!.address;
     try {
-      final formatter = ref.read(escposFormatterProvider);
+      _server.setCashDrawerMode(_cashDrawerMode);
+      _server.setSessionSummaryCashDrawer(_sessionSummaryCashDrawer);
+      _server.setPrintQris(_config.printQris);
+      await _bt.setPrinter(address);
       await _server.start(
           port: _serverPort,
-          formatter: formatter,
+          formatter: () => ref.read(escposFormatterProvider),
           bluetoothService: _bt,
           paperSize: _paperSize);
-      _serverN.setRunning(true);
-      _addLog(S.serverReady);
-      _toast(S.printerReady);
     } catch (e) {
-      _toast('${S.serverStartFailed}: $e', err: true);
-      _serverN.setRunning(false);
+      _toast(S.serverStartFailed, err: true);
+      return;
+    } finally {
+      _serverN.setConnecting(false);
+    }
+
+    _addLog(S.serverReady);
+    _bt.startMonitor();
+    if (!await ForegroundServiceHelper.start(_notificationText)) {
+      _addLog('⚠️ ${S.backgroundNotProtected}');
+      _toast(S.backgroundNotProtected, err: true);
+    }
+
+    // Server sudah melayani POS; sambungan printer menyusul.
+    if (await _bt.connect(address)) {
+      _addLog(S.printerConnected);
+      _toast(S.printerReady);
+    } else if (_serverRunning) {
+      _addLog(S.printerConnectFail);
+      _toast(S.waitingForPrinter, err: true);
     }
   }
 
   Future<void> _stopServer() async {
+    _bt.stopMonitor();
     await _server.stop();
     await _bt.disconnect();
-    _serverN.setRunning(false);
     _configN.setBtConnected(false);
     _addLog(S.printerStopped);
     await ForegroundServiceHelper.stop();
+  }
+
+  /// Menyambungkan printer sebelum cetak manual dan menampilkan statusnya.
+  Future<bool> _ensurePrinter() async {
+    if (_bt.isConnected) return true;
+    final address = _printer?.address;
+    if (address != null) {
+      _addLog(S.reconnecting);
+      _printN.setStatus(S.reconnecting);
+      if (await _bt.connect(address)) {
+        _addLog(S.printerConnected);
+        return true;
+      }
+    }
+    final message =
+        address == null ? S.printerNotConnected : S.printerDisconnected;
+    _addLog(message);
+    _printN.setIsPrinting(false);
+    _printN.setStatus(message);
+    return false;
   }
 
   void _toast(String m, {bool err = false}) {
@@ -398,6 +446,7 @@ class _MainShellState extends ConsumerState<MainShell> {
       final p = await SharedPreferences.getInstance();
       await p.setString('printer_address', r.address);
       await p.setString('printer_name', r.name);
+      await _bt.setPrinter(r.address);
       _addLog('${S.printerSelected}: ${r.name}');
     }
   }
@@ -406,6 +455,8 @@ class _MainShellState extends ConsumerState<MainShell> {
     await Navigator.push(
         context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
     await S.load();
+    final printer = _printer;
+    if (printer != null) await _bt.setPrinter(printer.address);
     final p = await SharedPreferences.getInstance();
     final ps = p.getString('paper_size') ?? 'mm58';
     final newSize = ps == 'mm58'
@@ -460,28 +511,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     _printN.setStatus('');
     _addLog('🖨️ Test print: $label (${data.length} bytes)');
 
-    final connected = await _bt.checkConnection();
-    if (!connected) {
-      final a = _bt.lastAddress;
-      if (a != null && a.isNotEmpty) {
-        _addLog(S.reconnecting);
-        _printN.setStatus(S.reconnecting);
-        final reconOk = await _bt.connect(a);
-        if (!reconOk) {
-          _addLog(S.printerDisconnected);
-          _printN.setIsPrinting(false);
-          _printN.setStatus(S.printerDisconnected);
-          return;
-        }
-        _addLog(S.printerConnected);
-        _configN.setBtConnected(true);
-      } else {
-        _addLog(S.printerNotConnected);
-        _printN.setIsPrinting(false);
-        _printN.setStatus(S.printerNotConnected);
-        return;
-      }
-    }
+    if (!await _ensurePrinter()) return;
 
     final ok = await _bt.sendRaw(data);
     if (ok) {
@@ -1597,7 +1627,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  '${S.versionLabel} V1.0.3',
+                  '${S.versionLabel} V${AppConstants.appVersion}',
                   style: const TextStyle(
                       fontSize: 12,
                       color: _primary,

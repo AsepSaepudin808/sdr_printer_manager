@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../utils/constants.dart';
 import '../utils/strings.dart';
 import 'main_shell.dart';
 
@@ -11,6 +14,7 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   // STATE VARIABLES
+  late final Timer _homeTimer;
   late AnimationController _ctrl;
   late Animation<double> _fadeAnim;
   late Animation<double> _scaleAnim;
@@ -30,7 +34,7 @@ class _SplashScreenState extends State<SplashScreen>
         parent: _ctrl,
         curve: const Interval(0, 0.6, curve: Curves.elasticOut)));
     _ctrl.forward();
-    Future.delayed(const Duration(seconds: 3), _goHome);
+    _homeTimer = Timer(const Duration(milliseconds: 1500), _goHome);
   }
 
   // NAVIGATION LOGIC
@@ -49,6 +53,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   void dispose() {
+    _homeTimer.cancel();
     _ctrl.dispose();
     super.dispose();
   }
@@ -113,7 +118,7 @@ class _SplashScreenState extends State<SplashScreen>
                       strokeWidth: 2.5, color: _primary),
                 ),
                 const SizedBox(height: 60),
-                const Text('V1.0.3',
+                const Text('V${AppConstants.appVersion}',
                     style: TextStyle(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 4),
                 const Text('Powered by dRetail',

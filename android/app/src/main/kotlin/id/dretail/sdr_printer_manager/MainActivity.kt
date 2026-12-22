@@ -28,6 +28,19 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        /**
+         * Engine dipertahankan selama layanan cetak aktif, sehingga server tetap
+         * melayani POS walau aplikasi ditutup dari daftar aplikasi terakhir.
+         */
+        private var sharedEngine: FlutterEngine? = null
+        private var activeInstance: MainActivity? = null
+        private var bluetoothEventSink: EventChannel.EventSink? = null
+    }
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine =
+        sharedEngine ?: FlutterEngine(context.applicationContext).also { sharedEngine = it }
+
     private val SETTINGS_CHANNEL = "id.dretail.sdr_printer_manager/settings"
     private val PRINT_JOB_CHANNEL = "id.dretail.sdr_printer_manager/print_job"
     private val SERVICE_CHANNEL = "id.dretail.sdr_printer_manager/foreground_service"
@@ -38,7 +51,6 @@ class MainActivity : FlutterActivity() {
     private var pendingPrintJobName: String? = null
     private var printJobMethodChannel: MethodChannel? = null
 
-    private var bluetoothEventSink: EventChannel.EventSink? = null
     private var pendingPairMac: String? = null
     private val defaultPin = "0000"
     private var bleScanner: BluetoothLeScanner? = null
@@ -190,6 +202,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeInstance = this
         val filter = IntentFilter("id.dretail.sdr_printer_manager.NEW_PRINT_JOB")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(printJobReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -224,6 +237,15 @@ class MainActivity : FlutterActivity() {
         try { stopDiscovery() } catch (_: Exception) {}
         try { unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(pairingPinReceiver) } catch (_: Exception) {}
+        if (activeInstance === this) {
+            activeInstance = null
+            if (isFinishing && !SdrForegroundService.isRunning) {
+                sharedEngine?.destroy()
+                sharedEngine = null
+                bluetoothEventSink = null
+                SdrForegroundService.onStopRequested = null
+            }
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -250,25 +272,31 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SERVICE_CHANNEL)
+        val appContext = applicationContext
+        val serviceChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SERVICE_CHANNEL)
+        SdrForegroundService.onStopRequested = {
+            serviceChannel.invokeMethod("onStopRequested", null)
+        }
+        serviceChannel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "startService" -> {
-                        try {
-                            SdrForegroundService.start(this)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("ERROR", e.message, null)
-                        }
+                        val text = call.argument<String>("text") ?: "Layanan cetak aktif"
+                        result.success(SdrForegroundService.start(appContext, text))
                     }
                     "stopService" -> {
-                        try {
-                            SdrForegroundService.stop(this)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("ERROR", e.message, null)
-                        }
+                        SdrForegroundService.stop(appContext)
+                        result.success(true)
                     }
+                    "getDeviceInfo" -> result.success(
+                        mapOf(
+                            "manufacturer" to Build.MANUFACTURER,
+                            "model" to Build.MODEL,
+                            "android" to Build.VERSION.RELEASE,
+                            "sdk" to Build.VERSION.SDK_INT,
+                        )
+                    )
                     "openBatteryOptimization" -> {
                         try {
                             val intent = Intent(
@@ -594,6 +622,11 @@ class MainActivity : FlutterActivity() {
             ComponentName(
                 "com.meizu.safe",
                 "com.meizu.safe.permission.SmartBGActivity"
+            ),
+            // Infinix, Tecno, itel
+            ComponentName(
+                "com.transsion.phonemaster",
+                "com.cyin.himgr.autostart.AutoStartActivity"
             ),
         )
 

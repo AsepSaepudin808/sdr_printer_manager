@@ -101,7 +101,6 @@ class PrinterCard extends ConsumerWidget {
                 ),
               )
             else
-              const SizedBox(height: 4),
               Text(S.selectPrinterFirst, style: TextStyle(fontSize: 11, color: Colors.grey.shade400)),
           ]),
         ),

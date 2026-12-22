@@ -15,6 +15,10 @@ class StatusCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final paperSize = ref.watch(printerConfigProvider.select((s) => s.paperSize));
     final serverRunning = ref.watch(serverStateProvider.select((s) => s.running));
+    final btConnected =
+        ref.watch(printerConfigProvider.select((s) => s.btConnected));
+    final ready = serverRunning && btConnected;
+    const waiting = Color(0xFFB45309);
     final serverPort = ref.watch(serverStateProvider.select((s) => s.port));
 
     final paperLabel = switch (paperSize) {
@@ -27,7 +31,9 @@ class StatusCard extends ConsumerWidget {
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: serverRunning
-              ? [const Color(0xFF034B2F), const Color(0xFF06874F)]
+              ? (ready
+                  ? [const Color(0xFF034B2F), const Color(0xFF06874F)]
+                  : [const Color(0xFF7C3A06), waiting])
               : [AppColors.primary, AppColors.primary.withValues(alpha: 0.85)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -35,7 +41,9 @@ class StatusCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(
-            color: (serverRunning ? AppColors.success : AppColors.primary)
+            color: (serverRunning
+                    ? (ready ? AppColors.success : waiting)
+                    : AppColors.primary)
                 .withValues(alpha: 0.35),
             blurRadius: 20,
             offset: const Offset(0, 8),
@@ -57,10 +65,10 @@ class StatusCard extends ConsumerWidget {
                   height: 14,
                   decoration: BoxDecoration(
                     color: serverRunning
-                        ? AppColors.success
+                        ? (ready ? AppColors.success : Colors.amber)
                         : Colors.grey.shade400,
                     shape: BoxShape.circle,
-                    boxShadow: serverRunning
+                    boxShadow: ready
                         ? [
                             BoxShadow(
                               color: AppColors.success.withValues(alpha: 0.6),
@@ -75,15 +83,18 @@ class StatusCard extends ConsumerWidget {
             },
           ),
           const SizedBox(width: 10),
-          Text(
-            serverRunning ? S.printerActive : S.printerInactive,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
+          Expanded(
+            child: Text(
+              serverRunning
+                  ? (ready ? S.printerActive : S.printerWaiting)
+                  : S.printerInactive,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
-          const Spacer(),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(

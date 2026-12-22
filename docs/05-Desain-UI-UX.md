@@ -4,7 +4,7 @@
 |---|---|
 | **Nama Aplikasi** | dPrinter Mart |
 | **Kode Dokumen** | `DPM-DOC-05-UIUX` |
-| **Versi Aplikasi** | 1.0.3 |
+| **Versi Aplikasi** | 1.0.4 (belum dirilis) |
 | **Acuan** | [01 FSD](01-BRD-dan-FSD-Spesifikasi-Fungsional.md) |
 | **Posisi Checklist** | Desain UI/UX (nomor checklist: To be confirmed) |
 | **Tanggal Pembaruan** | 22 Desember 2026 |
@@ -51,14 +51,14 @@ Kartu status, kartu printer, baris statistik, kartu port, kartu tes cetak, kartu
 
 | Layar | Berkas | Isi |
 |---|---|---|
-| Splash | `splash_screen.dart` | Logo, versi, jeda tetap 3 detik |
+| Splash | `splash_screen.dart` | Logo, versi, jeda 1,5 detik |
 | Beranda dan navigasi bawah | `main_shell.dart` | Beranda, Teks, Statistik, Gambar, PDF, drawer |
 | Printer | `printer_screen.dart` | Perangkat terpasang dan pindai |
 | Pindai | `scan_screen.dart` | Cari perangkat |
 | Pengaturan printer | `printer_settings_screen.dart` | Kertas, cut, laci, QRIS |
-| Pengaturan | `settings_screen.dart` | Bahasa, cetak langsung, log, reset |
+| Pengaturan | `settings_screen.dart` | Bahasa, pengaturan cetak Android, log, reset |
 | Log | `log_screen.dart` | Aktivitas |
-| Troubleshoot | `connection_troubleshoot_screen.dart` | Langkah pemulihan |
+| Troubleshoot | `connection_troubleshoot_screen.dart` | Tujuh pemeriksaan: Bluetooth, izin, pairing, printer, server, baterai, latar belakang |
 | POS Odoo | `pos_config_views.xml` | Print Management |
 
 ## 6. Responsivitas

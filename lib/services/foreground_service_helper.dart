@@ -8,13 +8,36 @@ class ForegroundServiceHelper {
   static const _channel =
       MethodChannel('id.dretail.sdr_printer_manager/foreground_service');
 
-  /// Start foreground service.
-  static Future<bool> start() async {
+  /// Menyalakan foreground service atau memperbarui teks notifikasinya.
+  static Future<bool> start(String text) async {
     try {
-      return await _channel.invokeMethod<bool>('startService') ?? false;
+      return await _channel
+              .invokeMethod<bool>('startService', {'text': text}) ??
+          false;
     } catch (e) {
       debugPrint('[SDR-FG] start error: $e');
       return false;
+    }
+  }
+
+  /// Dipanggil saat pengguna menekan Stop di notifikasi.
+  static void onStopRequested(Future<void> Function() handler) {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onStopRequested') await handler();
+    });
+  }
+
+  /// Merek, model, dan versi Android untuk diagnosis.
+  static Future<String> deviceSummary() async {
+    try {
+      final info =
+          await _channel.invokeMapMethod<String, Object?>('getDeviceInfo') ??
+              const {};
+      return '${info['manufacturer']} ${info['model']}, '
+          'Android ${info['android']} (API ${info['sdk']})';
+    } catch (e) {
+      debugPrint('[SDR-FG] deviceSummary error: $e');
+      return '-';
     }
   }
 
